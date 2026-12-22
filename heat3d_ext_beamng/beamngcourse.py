@@ -50,6 +50,7 @@ from .beamng import (
     numbers,
     open_level,
     read_terrain,
+    resize_bands,
     resolve,
     terrain_blocks,
 )
@@ -671,7 +672,7 @@ class Painter:
                 from PIL import Image
 
                 image = np.asarray(
-                    Image.fromarray(image).resize((texels, texels), Image.BOX), dtype=np.float32
+                    resize_bands(Image.fromarray(image), (texels, texels), Image.BOX), dtype=np.float32
                 ) / 255.0
             self._cache[key] = image
         return self._cache[key]
@@ -712,11 +713,11 @@ class Painter:
             h, w = image.shape[:2]
             scale = texels / max(h, w)
             shape = (max(1, round(w * scale)), max(1, round(h * scale)))
-            rgba = np.asarray(Image.fromarray(image).resize(shape, Image.BOX), dtype=np.float32) / 255.0
+            rgba = np.asarray(resize_bands(Image.fromarray(image), shape, Image.BOX), dtype=np.float32) / 255.0
             alpha = rgba[..., 3]
             mask = self.textures.rgba(mask_path, 2048) if mask_path else None
             if mask is not None:
-                alpha = alpha * np.asarray(Image.fromarray(mask).resize(shape, Image.BOX), dtype=np.float32)[..., 0] / 255.0
+                alpha = alpha * np.asarray(resize_bands(Image.fromarray(mask), shape, Image.BOX), dtype=np.float32)[..., 0] / 255.0
             alpha = np.clip(alpha * min(material.opacity, 1.0) * material.colour[3], 0.0, 1.0)
             found = (rgba[..., :3] * np.array(material.colour[:3], np.float32), alpha)
         self._cache[key] = found
@@ -740,14 +741,14 @@ class Painter:
             mask = self.textures.rgba(opacity_path, 2048) if opacity_path else None
             if image is not None or mask is not None:
                 if image is not None:
-                    rgba = np.asarray(Image.fromarray(image).resize((across, along), Image.BOX), dtype=np.float32) / 255.0
+                    rgba = np.asarray(resize_bands(Image.fromarray(image), (across, along), Image.BOX), dtype=np.float32) / 255.0
                     rgb = rgba[..., :3]
                     alpha = rgba[..., 3]
                 else:
                     rgb = np.ones((along, across, 3), np.float32)
                     alpha = np.ones((along, across), np.float32)
                 if mask is not None:
-                    m = np.asarray(Image.fromarray(mask).resize((across, along), Image.BOX), dtype=np.float32) / 255.0
+                    m = np.asarray(resize_bands(Image.fromarray(mask), (across, along), Image.BOX), dtype=np.float32) / 255.0
                     alpha = alpha * m[..., 0]
                 tint = np.array(material.colour[:3], np.float32)
                 rgb = rgb * tint

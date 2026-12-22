@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Textures, tiled ground pictures, decals and their masks keep their colour where alpha is 0 or low when
+  shrunk: each channel is resized on its own (Pillow weights an RGBA picture's colour by its alpha, which
+  turned masks black).
+
 ## 0.4.0
 
 - `plugin.json`: the manifest 3DHeat's Games page reads to know what this tool does, which games it is

@@ -553,6 +553,16 @@ class Materials:
         return resolve(self.files, wanted, material.defined_in)
 
 
+def resize_bands(im, size: tuple[int, int], resample):
+    """An image resized channel by channel. Pillow weights an RGBA image's colour by its alpha when it resizes,
+    so where alpha is 0 the colour came out black: wrong where alpha is data (masks, gloss, layer weights)."""
+    from PIL import Image
+
+    if im.mode != "RGBA":
+        return im.resize(size, resample)
+    return Image.merge("RGBA", [band.resize(size, resample) for band in im.split()])
+
+
 class Textures:
     """Decoded images, each read once, shrunk to what an export can use."""
 
@@ -580,7 +590,7 @@ class Textures:
                 im = im.convert("RGBA")
                 if max(im.size) > largest:
                     ratio = largest / max(im.size)
-                    im = im.resize((max(1, round(im.size[0] * ratio)), max(1, round(im.size[1] * ratio))), Image.BILINEAR)
+                    im = resize_bands(im, (max(1, round(im.size[0] * ratio)), max(1, round(im.size[1] * ratio))), Image.BILINEAR)
                 image = np.asarray(im, dtype=np.uint8).copy()
         except Exception:  # noqa: BLE001 - an unreadable texture falls back to flat colour
             image = None

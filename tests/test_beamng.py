@@ -402,3 +402,25 @@ class TestTheInstalledGame:
             # An empty grid is a level too; most are not empty.
             opened += bool(level.placed or level.decals)
         assert opened >= len(list_levels(files)) // 2
+
+
+def test_shrinking_keeps_colour_where_alpha_is_zero():
+    # Alpha here is data (a mask), not opacity: Pillow alone would weight the colour by it and turn it black.
+    import io
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from heat3d_ext_beamng.beamng import Textures
+    from heat3d_ext_beamng.beamngcourse import Painter
+
+    rgba = np.zeros((64, 64, 4), np.uint8)
+    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 200, 120, 40
+    png = io.BytesIO()
+    Image.fromarray(rgba).save(png, format="PNG")
+    textures = Textures(SimpleNamespace(read=lambda path: png.getvalue()), largest=16)
+    small = textures.rgba("made_up.png")
+    assert small.shape == (16, 16, 4) and small[..., 3].max() == 0
+    assert np.abs(small[..., :3].astype(int) - [200, 120, 40]).max() <= 1
+    tiled = Painter(None, SimpleNamespace(rgba=lambda path, largest: rgba)).tiled("made_up.png", 8.0, 1.0)
+    assert tiled.shape == (8, 8, 4) and np.abs(tiled[..., 0] - 200 / 255).max() < 0.01
