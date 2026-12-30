@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heat3d-ext-beamng"
-version = "0.4.0"
+version = "0.5.0"
 description = "BeamNG.drive levels from your own install as 3DHeat courses: the ground, roads, placed models and water around a recorded lap"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
-    "heat3d-gamefiles @ https://github.com/Holdi601/3DHeat-GameFiles/archive/refs/tags/v1.1.0.zip",
+    "heat3d-gamefiles @ https://github.com/Holdi601/3DHeat-GameFiles/archive/b811a1cbcaff315a69d4033049f7aa1ef2604394.zip",
     "numpy>=2.0",
     "Pillow>=10.0",
     "msgpack>=1.0",
