@@ -173,7 +173,26 @@ def track_shape() -> bytes:
     return cdae(positions, [[0, 1, 2], [0, 2, 3]], uvs=[[0, 0], [4, 0], [4, 4], [0, 4]], materials=("track_asphalt",))
 
 
-def build_install(root: Path, *, sea: bool = True) -> Path:
+def post_shape() -> bytes:
+    """
+    A post 2 m high in three levels of detail (300, 120 and 40 pixels), its texture repeating four times: 8 x 64
+    triangles, the coarser ones every fourth and every sixteenth of them.
+    """
+    n = 64
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    rings = [np.stack([0.2 * np.cos(a), 0.2 * np.sin(a), np.full(n, z)], axis=1) for z in np.linspace(0, 2, 5)]
+    uvs = [np.stack([a / (2 * np.pi) * 4, np.full(n, float(k))], axis=1) for k in range(5)]
+    i = np.arange(n)
+    j = (i + 1) % n
+    faces = np.concatenate([np.concatenate([np.stack([r * n + i, r * n + j, r * n + n + j], 1), np.stack([r * n + i, r * n + n + j, r * n + n + i], 1)]) for r in range(4)])
+    return cdae(np.concatenate(rings), faces, uvs=np.concatenate(uvs), materials=("post_mat",), levels=((300.0, faces), (120.0, faces[::4]), (40.0, faces[::16])))
+
+
+#: Where `posts` stand: position, `rotationMatrix` (rows: the post's own axes), scale.
+POSTS = [([-20 + 5 * k, 7, 12], [0, 1, 0, -1, 0, 0, 0, 0, 1] if k % 2 else [1, 0, 0, 0, 1, 0, 0, 0, 1], [1, 1, 1 + 0.1 * k]) for k in range(9)]
+
+
+def build_install(root: Path, *, sea: bool = True, posts: bool = False) -> Path:
     """The game folder: what `find_install` and `Files.of_install` read."""
     game = root / "BeamNG.drive"
     (game / "content" / "levels").mkdir(parents=True)
@@ -203,6 +222,8 @@ def build_install(root: Path, *, sea: bool = True) -> Path:
         {"class": "Prefab", "filename": f"/{base}/art/prefabs/barriers.prefab", "position": [-10, -8, 0]},
         {"class": "TSStatic", "shapeName": f"/{base}/art/shapes/track.dae", "position": [10, 0, 11.6]},
     ]
+    if posts:
+        scene += [{"class": "TSStatic", "shapeName": f"/{base}/art/shapes/post.dae", "position": p, "rotationMatrix": r, "scale": s} for p, r, s in POSTS]
     if sea:
         scene.append({"class": "WaterPlane", "position": [0, 0, 10.5]})
     prefab = """//--- OBJECT WRITE BEGIN ---
@@ -222,6 +243,7 @@ $ThisPrefab = new SimGroup() {
             "name": "track_asphalt", "class": "Material", "groundType": "ASPHALT",
             "Stages": [{"baseColorMap": "/levels/testlevel/art/shapes/asphalt_b.color.png"}],
         },
+        "post_mat": {"name": "post_mat", "class": "Material", "Stages": [{"baseColorMap": "/levels/testlevel/art/shapes/post_b.color.png"}]},
         "rock_mat": {"name": "rock_mat", "class": "Material", "annotation": "ROCK", "Stages": [{"baseColorFactor": [0.4, 0.35, 0.3, 1]}]},
     }
     decal_materials = {
@@ -256,6 +278,8 @@ $ThisPrefab = new SimGroup() {
         z.writestr(f"{base}/art/shapes/rail.cdae", rail_shape())
         z.writestr(f"{base}/art/shapes/track.cdae", track_shape())
         z.writestr(f"{base}/art/shapes/rock.cdae", rock)
+        z.writestr(f"{base}/art/shapes/post.cdae", post_shape())
+        z.writestr(f"{base}/art/shapes/post_b.color.png", png((30, 60, 200)))
         z.writestr(f"{base}/art/shapes/main.materials.json", json.dumps(materials))
         z.writestr(f"{base}/art/shapes/rail_b.color.png", png((200, 30, 30)))
         z.writestr(f"{base}/art/shapes/asphalt_b.color.png", png((90, 90, 95)))

@@ -61,6 +61,11 @@ class _Mesh:
 class ColladaShape:
     meshes: list[_Mesh]
     bounds: tuple[tuple[float, float, float], tuple[float, float, float]]
+    #: Not in the file: worked out from the bounds (`beamngshape.drawn_to`).
+    radius: float = 0.0
+
+    def pixel_size(self, level: int) -> float:
+        return self._sizes()[level]
 
     def levels(self) -> list[int]:
         sizes = sorted({m.size for m in self.meshes if m.size >= 0}, reverse=True)

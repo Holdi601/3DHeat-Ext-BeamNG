@@ -233,12 +233,23 @@ cache exists (mods). A shape that cannot be read is counted:
 **Textures.** Models are grouped per category and material into parts named
 `structure:<category> <material>` (or `ground:kerbs <material>`). A group gets its
 material's colour texture at up to **256 px** only if its UVs stay within 0-1
-(98% of vertices within -0.02 to 1.02). The viewer packs textures into an atlas
-and cannot repeat one. A group whose texture repeats is drawn in the texture's
-average colour (alpha-weighted, in sRGB, times the material tint), or in the
-category colour if it has no texture.
+(98% of vertices within -0.02 to 1.02). A group whose texture repeats is drawn in
+the texture's average colour (alpha-weighted, in sRGB, times the material tint),
+or in the category colour if it has no texture.
 
-**Detail** follows the shared scheme on
+**Models as themselves.** A model placed at least 8 times, or one with coarser
+levels, that adds up to 3,000 triangles or more is not melted into those groups:
+it is written once per level of detail, with its copies as placements
+(3DHeat-GameFiles `placedkinds`). 3DHeat then draws each copy in the level the
+game would at that distance. Its textures repeat, and where the material cuts
+them out (`alphaTest`, `translucent`) they are cut out by their alpha. Kerbs and
+models carrying driving surface are never written this way.
+
+How far a level is drawn is Torque's own formula: a shape is
+`radius / distance x focal length x viewport height / 300` pixels, and a level is
+drawn while that is over its size. `--no-lod-steps` melts everything as before.
+
+**Detail** of what is melted follows the shared scheme on
 [Levels of detail and the budget](https://holdi601.github.io/3DHeat-GameFiles/detail-budget.html). BeamNG's levels of detail are
 the shape's `details` (largest pixel size first). Over budget, the furthest
 copies go first. Kerbs and models carrying driving surface are never simplified
@@ -261,7 +272,7 @@ All water is one flat part, `water:water`.
 
 - Ground cover (procedural grass).
 - Scenery placed round the edge of the world (`backdrop` and the like).
-- Repeating model textures, which come out as an average colour (see above).
+- Repeating textures of the models that are melted together: an average colour (see above).
 - Skinned meshes (vehicles, characters) and decal meshes inside shapes.
 
 ## Checks behind it

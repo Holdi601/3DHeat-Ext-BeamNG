@@ -166,12 +166,18 @@ class Shape:
     meshes: list[Mesh]
     materials: list[str]
     bounds: tuple[tuple[float, float, float], tuple[float, float, float]]
+    #: The radius the game sizes the shape on screen by.
+    radius: float = 0.0
     _world: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
 
     def levels(self) -> list[int]:
         """The drawn levels of detail, the full model first."""
         drawn = [i for i, d in enumerate(self.details) if d["size"] >= 0]
         return sorted(drawn, key=lambda i: -float(self.details[i]["size"]))
+
+    def pixel_size(self, level: int) -> float:
+        """The size on screen, in the game's pixels, down to which a level is drawn (`drawn_to`)."""
+        return float(self.details[level]["size"])
 
     def node_matrix(self, index: int) -> np.ndarray:
         """A node's transform to shape space, as a 4x4 for column vectors."""
@@ -250,6 +256,22 @@ class Shape:
         for name, parts in grouped.items():
             pieces.append(_merge(name, parts))
         return pieces
+
+
+#: The game sizes a shape `viewport height / 300` times larger than it is (Torque3D's setDetailFromDistance, "to be
+#: more compatible with legacy shapes"): 3.6 on a view 1080 pixels high.
+_PIXEL_SCALE = 1080.0 / 300.0
+
+
+def drawn_to(shape, level: int) -> float:
+    """How far away the game draws a level of detail of a copy of size 1, on a view 1080 pixels and 60 degrees high."""
+    from heat3d_gamefiles.placedkinds import distance_of_pixels
+
+    radius = shape.radius
+    if radius <= 0:
+        low, high = np.array(shape.bounds[0]), np.array(shape.bounds[1])
+        radius = float(np.linalg.norm(high - low)) / 2
+    return distance_of_pixels(radius * _PIXEL_SCALE, max(shape.pixel_size(level), 0.01))
 
 
 def _merge(name, parts) -> Piece:
@@ -358,8 +380,9 @@ def read_shape(data: bytes) -> Shape:
         count, size, blob = take(), take(), take()
         return Vector(int(count), int(size), bytes(blob) if blob else b"")
 
-    for _ in range(4):  # smallest visible size and level, radius, tube radius
-        take()
+    take(), take()  # smallest visible size and level
+    radius = float(take() or 0.0)
+    take()  # tube radius
     take()  # centre
     bounds = take()
     vectors = {name: vector() for name in _SHAPE_VECTORS}
@@ -419,6 +442,7 @@ def read_shape(data: bytes) -> Shape:
         meshes=meshes,
         materials=materials,
         bounds=(low, high),
+        radius=radius,
     )
 
 

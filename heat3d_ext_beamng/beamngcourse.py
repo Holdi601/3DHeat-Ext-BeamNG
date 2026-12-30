@@ -54,9 +54,10 @@ from .beamng import (
     resolve,
     terrain_blocks,
 )
-from .beamngshape import Shape, UnreadableShape, read_shape
+from .beamngshape import Shape, UnreadableShape, drawn_to, read_shape
 from heat3d_gamefiles.corridor import Corridor
 from heat3d_gamefiles.glb import Part, compute_normals, write_glb
+from heat3d_gamefiles.placedkinds import Kind, Surface, add_placed_kinds, worth_placing
 from heat3d_gamefiles.surfaces import BY_KEY, WATER, part_name
 
 #: Metres a baked ground texture covers, as for Forza.
@@ -1021,6 +1022,8 @@ class Placement:
 
     parts: dict[str, dict] = field(default_factory=dict)
     surfaces: list[SurfacePiece] = field(default_factory=list)
+    #: Models written once per level of detail of the game's, their copies as placements.
+    kinds: list[Kind] = field(default_factory=list)
     copies: dict[str, int] = field(default_factory=dict)
     missing: dict[str, int] = field(default_factory=dict)
     #: Copies left out to fit the triangle budget.
@@ -1063,11 +1066,14 @@ def place(
     budget: int | None = None,
     use_textures: bool = True,
     structures: bool = True,
+    kinds: bool = True,
 ) -> Placement:
     """
     Every placed model whose bounds reach into the band, by category, with its
     driving surface taken out as ground. `structures=False` keeps only that
-    surface - a circuit modelled as one mesh is still its track.
+    surface - a circuit modelled as one mesh is still its track. With `kinds`
+    a model placed often, or one with coarser levels of its own, is kept as
+    itself (`Placement.kinds`) instead of melted into the parts.
     """
     files = level.files
     shapes: dict[str, object | None] = {}
@@ -1111,6 +1117,9 @@ def place(
         if not corridor.touches(world[:, :2].min(axis=0), world[:, :2].max(axis=0)):
             continue
         chosen.append((placed, kind, path))
+
+    if kinds and structures:
+        chosen = _take_kinds(chosen, shapes, level.name, materials, textures, out, categories, budget, use_textures)
 
     # Levels of detail, as the Forza export picks them: copies near the
     # driving start at the full model, the next band one level coarser, the far
@@ -1221,6 +1230,100 @@ def place(
             "kind": kind,
         }
     return out
+
+
+def _take_kinds(chosen, shapes, level_name: str, materials: Materials, textures: Textures, out: Placement, categories, budget, use_textures: bool) -> list:
+    """
+    The models better written as themselves, into `out.kinds`: every level of detail once, each copy where it stands.
+    Returns the copies left to melt into the parts: kerbs, models carrying driving surface (they are ground), and
+    those a kind of their own is not worth.
+
+    A model costs the file its levels' triangles once however often it stands there, so every copy keeps its full
+    model; past `budget` triangles written the costliest go without their finest levels.
+    """
+    from heat3d_gamefiles.detail import DEFAULT_BUDGET, choose_levels
+
+    by_path: dict[str, list[int]] = {}
+    for number, (_placed, _kind, path) in enumerate(chosen):
+        by_path.setdefault(path, []).append(number)
+    drawn = {path: _drawn_levels(shapes[path]) for path in by_path}
+    taken: list[str] = []
+    for path, numbers in by_path.items():
+        kind = chosen[numbers[0]][1]
+        costs = [shapes[path].triangle_count(d) for d in drawn[path]]
+        if not costs or kind == "kerbs" or kind not in categories or not worth_placing(len(numbers), costs):
+            continue
+        if any(surface_kind(p.material, materials.get(p.material), kind) is not None for p in shapes[path].pieces(drawn[path][0])):
+            continue
+        taken.append(path)
+    costs = {path: (1, [shapes[path].triangle_count(d) for d in drawn[path]]) for path in taken}
+    first = choose_levels(costs, max(budget or 0, DEFAULT_BUDGET) * 4)
+
+    looks: dict[str, dict] = {}
+    names: dict[str, int] = {}
+    gone: set[int] = set()
+    for path in taken:
+        shape = shapes[path]
+        levels = drawn[path][first[path] :]
+        shown = []
+        for d in levels:
+            surfaces = []
+            for piece in shape.pieces(d):
+                material = materials.get(piece.material)
+                if _invisible(piece.material, material, materials):
+                    continue
+                if piece.material not in looks:
+                    looks[piece.material] = _look(material, materials, textures, use_textures)
+                look = dict(looks[piece.material])
+                if piece.uvs is None:
+                    look = {"colour": look.get("mean")}
+                look.pop("mean", None)
+                if look.get("texture") is None and look.get("colour") is None:
+                    look["colour"] = CATEGORY_COLOUR[chosen[by_path[path][0]][1]]
+                surfaces.append(Surface(to_viewer(piece.positions), piece.faces, to_viewer(piece.normals), None if look.get("texture") is None else piece.uvs, **look))
+            shown.append(surfaces)
+        if not shown[0]:
+            continue
+        kind = chosen[by_path[path][0]][1]
+        world = np.array([chosen[n][0].matrix for n in by_path[path]], np.float64)
+        matrices = np.zeros((len(world), 4, 4))
+        # p @ M in the game's frame, between the viewer's: V^-1 M V, V the turn `to_viewer` makes.
+        turn = to_viewer(np.eye(3))
+        matrices[:, :3, :3] = turn.T @ world[:, :3, :3] @ turn
+        matrices[:, 3, :3] = world[:, 3, :3] @ turn
+        matrices[:, 3, 3] = 1.0
+        name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        names[name] = names.get(name, 0) + 1
+        out.kinds.append(
+            Kind(
+                name if names[name] == 1 else f"{name} {names[name]}",
+                shown,
+                matrices,
+                distances=[drawn_to(shape, d) for d in levels[:-1]],
+                labels=[f"{shape.pixel_size(d):g} px" for d in levels],
+                family=kind,
+                structure=kind != "trees",
+            )
+        )
+        gone.update(by_path[path])
+        out.copies[kind] = out.copies.get(kind, 0) + len(by_path[path])
+    return [c for n, c in enumerate(chosen) if n not in gone]
+
+
+def _look(material, materials: Materials, textures: Textures, use_textures: bool) -> dict:
+    """How a material is drawn on a placed kind: its image, which may repeat, cut out by its alpha; or one colour."""
+    path = materials.texture(material) if material else None
+    mean = textures.mean(path) if path else None
+    tint = np.array(material.colour[:3]) if material else np.ones(3)
+    flat = tuple(float(c) for c in np.clip(np.array(mean) * tint, 0, 1)) if mean else (tuple(float(c) for c in tint) if material and tint.min() < 1 else None)
+    image = textures.rgba(path, MODEL_TEXTURE) if use_textures and path else None
+    if image is None:
+        return {"colour": flat, "mean": flat}
+    holes = float(np.mean(image[..., 3] < 128)) if material.cutout else 0.0
+    # An image see-through all over is glass or a film, not a shape cut out of a card.
+    if 0.002 < holes < 0.95:
+        return {"texture": image, "alpha_cutoff": 0.5, "mean": flat}
+    return {"texture": image[..., :3], "mean": flat}
 
 
 def _drawn_levels(shape) -> list[int]:
@@ -1421,6 +1524,7 @@ def export(driven, target: Path, args, *, install: Path | None = None) -> int:
         budget=args.detail_budget,
         use_textures=not args.no_textures,
         structures=not args.no_placed,
+        kinds=not getattr(args, "no_lod_steps", False),
     )
     bases = [s for s in placed.surfaces if not s.overlay]
     overlays = [s for s in placed.surfaces if s.overlay]
@@ -1548,6 +1652,13 @@ def export(driven, target: Path, args, *, install: Path | None = None) -> int:
         normals=np.concatenate(normals),
         uvs=np.concatenate(uvs).astype(np.float32) if textured else None,
     )
+    if placed.kinds:
+        st = add_placed_kinds(written, placed.kinds, map_name=level.name)
+        steps = sum(len(k.levels) > 1 for k in placed.kinds)
+        print(
+            f"  {st['copies']:,} copies of {len(placed.kinds)} models as themselves, {steps} of them in the game's own "
+            f"levels of detail: {st['triangles']:,} triangles at their finest, {st['unique']:,} in the file"
+        )
     if not getattr(args, "no_lod_steps", False):
         # Detail steps for 3DHeat (3DHeat-GameFiles lod-steps): structures in cells with simplified shapes.
         from heat3d_gamefiles.lodcells import add_lod_steps
